@@ -37,9 +37,9 @@ describe('getDbCollectionsData', () => {
 			collectionData: { dataBaseNames: ['orders'], collections: { orders: [] } },
 		};
 
-		const [packages, modelInfo] = await new Promise((resolve, reject) =>
-			api.getDbCollectionsData(data, logger, (error, ...result) => (error ? reject(error) : resolve(result))),
-		);
+		const [packages, modelInfo] = await new Promise((resolve, reject) => {
+			api.getDbCollectionsData(data, logger, (error, ...result) => (error ? reject(error) : resolve(result)));
+		});
 
 		const [collection] = packages.flat();
 		assert.strictEqual(modelInfo.version, '4.2.0');
