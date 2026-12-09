@@ -53,7 +53,7 @@ const applyToInstanceHelper = {
 				cb(false);
 			},
 			error => {
-				cb(true);
+				cb({ message: error.message, stack: error.stack });
 			},
 		);
 	},
@@ -109,11 +109,11 @@ const runMongoDbScript = ({ mongodbScript, logger: loggerInstance, connection, n
 
 	const context = {
 		ISODate: d => new Date(d),
-		ObjectId: bson.ObjectId,
-		Binary: bson.Binary,
-		MinKey: bson.MinKey,
-		MaxKey: bson.MaxKey,
-		Code: bson.Code,
+		ObjectId: callableWithoutNew(bson.ObjectId),
+		Binary: callableWithoutNew(bson.Binary),
+		MinKey: callableWithoutNew(bson.MinKey),
+		MaxKey: callableWithoutNew(bson.MaxKey),
+		Code: callableWithoutNew(bson.Code),
 
 		useDb(dbName) {
 			currentDb = dbName;
@@ -270,6 +270,12 @@ const createLogger = logger => ({
 		}
 	},
 });
+
+// Scripts call ObjectId("…") or MinKey() without `new`, like the mongo shell. bson classes need `new`.
+const callableWithoutNew = BsonClass =>
+	function (...args) {
+		return new BsonClass(...args);
+	};
 
 function convertBson(sample) {
 	return sample
