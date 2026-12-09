@@ -345,9 +345,7 @@ module.exports = {
 								}
 							} else {
 								docKindsList.forEach(docKindItem => {
-									let newArrayDocuments = documents.filter(item => {
-										return item[documentKindName] === docKindItem;
-									});
+									let newArrayDocuments = _.filter(documents, { [documentKindName]: docKindItem });
 
 									let documentsPackage = {
 										dbName: bucketName,
