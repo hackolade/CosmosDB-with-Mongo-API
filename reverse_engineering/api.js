@@ -48,30 +48,28 @@ module.exports = {
 	},
 
 	getDatabases: function (connectionInfo, logger, cb) {
-		this.connect(connectionInfo, logger, (err, connection) => {
+		this.connect(connectionInfo, logger, async (err, connection) => {
 			if (err) {
 				logger.log('error', err);
 				return cb(err);
-			} else {
-				const db = connection.db();
-				db.admin().listDatabases((err, dbs) => {
-					if (err) {
-						logger.log('error', err);
-						connection.close();
-						return cb(createError(ERROR_DB_LIST, err));
-					} else {
-						dbs = dbs.databases.map(item => item.name);
-						logger.log('info', dbs, 'All databases list', connectionInfo.hiddenKeys);
-						connection.close();
-						return cb(null, dbs);
-					}
-				});
+			}
+
+			try {
+				const { databases } = await connection.db().admin().listDatabases();
+				const dbs = databases.map(item => item.name);
+				logger.log('info', dbs, 'All databases list', connectionInfo.hiddenKeys);
+				connection.close();
+				return cb(null, dbs);
+			} catch (err) {
+				logger.log('error', err);
+				connection.close();
+				return cb(createError(ERROR_DB_LIST, err));
 			}
 		});
 	},
 
 	getDocumentKinds: function (connectionInfo, logger, cb, app) {
-		this.connect(connectionInfo, logger, (err, connection) => {
+		this.connect(connectionInfo, logger, async (err, connection) => {
 			if (err) {
 				logger.log('error', err);
 				console.log(err);
@@ -85,67 +83,68 @@ module.exports = {
 					);
 				}
 
-				db.listCollections().toArray((err, collections) => {
-					if (err) {
-						logger.log('error', err);
-						connection.close();
-						cb(createError(ERROR_LIST_COLLECTION, err));
-					} else {
-						collections = connectionInfo.includeSystemCollection
-							? collections
-							: filterSystemCollections(collections);
-						logger.log('info', collections, 'Mapped collection list');
+				let collections;
+				try {
+					collections = await db.listCollections().toArray();
+				} catch (err) {
+					logger.log('error', err);
+					connection.close();
+					return cb(createError(ERROR_LIST_COLLECTION, err));
+				}
 
-						async.map(
-							collections,
-							(collectionData, collItemCallback) => {
-								const collection = db.collection(collectionData.name);
+				collections = connectionInfo.includeSystemCollection
+					? collections
+					: filterSystemCollections(collections);
+				logger.log('info', collections, 'Mapped collection list');
 
-								getData(collection, connectionInfo.recordSamplingSettings, function (err, documents) {
-									if (err) {
-										logger.log('error', err);
-										return collItemCallback(err, null);
-									} else {
-										logger.log(
-											'info',
-											{ collectionItem: collectionData.name },
-											'Getting documents for current collectionItem',
-											connectionInfo.hiddenKeys,
-										);
+				async.map(
+					collections,
+					async collectionData => {
+						const collection = db.collection(collectionData.name);
 
-										documents = filterDocuments(documents);
-										let inferSchema = generateCustomInferSchema(documents, { sampleSize: 20 });
-										let documentsPackage = getDocumentKindDataFromInfer(
-											{
-												bucketName: collectionData.name,
-												inference: inferSchema,
-												isCustomInfer: true,
-												excludeDocKind: connectionInfo.excludeDocKind,
-											},
-											90,
-										);
+						let documents;
+						try {
+							documents = await getData(collection, connectionInfo.recordSamplingSettings);
+						} catch (err) {
+							logger.log('error', err);
+							throw err;
+						}
 
-										return collItemCallback(err, documentsPackage);
-									}
-								});
-							},
-							(err, items) => {
-								if (err) {
-									logger.log('error', err);
-								}
-
-								connection.close();
-								return cb(createError(ERROR_GET_DATA, err), items);
-							},
+						logger.log(
+							'info',
+							{ collectionItem: collectionData.name },
+							'Getting documents for current collectionItem',
+							connectionInfo.hiddenKeys,
 						);
-					}
-				});
+
+						documents = filterDocuments(documents);
+						let inferSchema = generateCustomInferSchema(documents, { sampleSize: 20 });
+
+						return getDocumentKindDataFromInfer(
+							{
+								bucketName: collectionData.name,
+								inference: inferSchema,
+								isCustomInfer: true,
+								excludeDocKind: connectionInfo.excludeDocKind,
+							},
+							90,
+						);
+					},
+					(err, items) => {
+						if (err) {
+							logger.log('error', err);
+						}
+
+						connection.close();
+						return cb(createError(ERROR_GET_DATA, err), items);
+					},
+				);
 			}
 		});
 	},
 
 	getDbCollectionsNames: function (connectionInfo, logger, cb, app) {
-		this.connect(connectionInfo, logger, (err, connection) => {
+		this.connect(connectionInfo, logger, async (err, connection) => {
 			if (err) {
 				logger.log('error', err);
 				return cb(err);
@@ -166,29 +165,25 @@ module.exports = {
 					connectionInfo.hiddenKeys,
 				);
 
-				db.listCollections().toArray((err, collections) => {
+				let collections;
+				try {
+					collections = await db.listCollections().toArray();
+				} catch (err) {
+					logger.log('error', err);
+					connection.close();
+					return cb(createError(ERROR_LIST_COLLECTION, err));
+				}
+
+				let collectionNames = (
+					connectionInfo.includeSystemCollection ? collections : filterSystemCollections(collections)
+				).map(item => item.name);
+				logger.log('info', collectionNames, 'Collection list for current database', connectionInfo.hiddenKeys);
+				handleBucket(_, async, connectionInfo, collectionNames, db, function (err, items) {
+					connection.close();
 					if (err) {
-						logger.log('error', err);
-						connection.close();
-						return cb(createError(ERROR_LIST_COLLECTION, err));
+						cb(err);
 					} else {
-						let collectionNames = (
-							connectionInfo.includeSystemCollection ? collections : filterSystemCollections(collections)
-						).map(item => item.name);
-						logger.log(
-							'info',
-							collectionNames,
-							'Collection list for current database',
-							connectionInfo.hiddenKeys,
-						);
-						handleBucket(_, async, connectionInfo, collectionNames, db, function (err, items) {
-							connection.close();
-							if (err) {
-								cb(err);
-							} else {
-								cb(null, items);
-							}
-						});
+						cb(null, items);
 					}
 				});
 			}
@@ -244,14 +239,17 @@ module.exports = {
 				};
 
 				await Promise.all([
-					getBuildInfo(db).catch(err => {
-						logger.progress({
-							message: 'Error while getting version: ' + err.message,
-							containerName: data.database,
-							entityName: '',
-						});
-						logger.log('error', err);
-					}),
+					db
+						.admin()
+						.buildInfo()
+						.catch(err => {
+							logger.progress({
+								message: 'Error while getting version: ' + err.message,
+								containerName: data.database,
+								entityName: '',
+							});
+							logger.log('error', err);
+						}),
 					data.includeAccountInformation
 						? cosmosClient.getAdditionalAccountInfo(data).catch(err => {
 								logger.progress({
@@ -275,7 +273,7 @@ module.exports = {
 
 				async.map(
 					bucketList,
-					(bucketName, collItemCallback) => {
+					async bucketName => {
 						const collection = db.collection(bucketName);
 						logger.progress({
 							message: 'Collection data loading ...',
@@ -283,140 +281,121 @@ module.exports = {
 							entityName: bucketName,
 						});
 
-						getBucketInfo(
-							db,
-							bucketName,
-							err => {
+						const bucketInfo = {
+							...(await getBucketInfo(db, bucketName, err => {
 								logger.progress({
 									message: 'Error of getting collection data .\n ' + err.message,
 									containerName: data.database,
 									entityName: bucketName,
 								});
 								logger.log('error', err);
-							},
-							(err, bucketInfo = {}) => {
-								if (err) {
-									logger.progress({
-										message: 'Error of getting collection data .\n ' + err.message,
-										containerName: data.database,
-										entityName: bucketName,
-									});
-									logger.log('error', err);
+							})),
+							dbId: data.database,
+						};
+
+						logger.progress({
+							message: 'Collection data has loaded',
+							containerName: data.database,
+							entityName: bucketName,
+						});
+						logger.progress({
+							message: 'Loading documents...',
+							containerName: data.database,
+							entityName: bucketName,
+						});
+
+						let documents;
+						try {
+							documents = await getData(collection, recordSamplingSettings);
+						} catch (err) {
+							logger.progress({
+								message: 'Error of loading documents.\n ' + err.message,
+								containerName: data.database,
+								entityName: bucketName,
+							});
+							logger.log('error', err);
+							throw err;
+						}
+
+						logger.progress({
+							message: 'Documents have loaded',
+							containerName: data.database,
+							entityName: bucketName,
+						});
+
+						documents = filterDocuments(documents);
+						let documentKindName = data.documentKinds[bucketName].documentKindName || '*';
+						let docKindsList = data.collectionData.collections[bucketName];
+						let collectionPackages = [];
+
+						if (documentKindName !== '*') {
+							if (!docKindsList) {
+								if (includeEmptyCollection) {
+									let documentsPackage = {
+										dbName: bucketName,
+										emptyBucket: true,
+										indexes: [],
+										bucketIndexes: [],
+										views: [],
+										validation: false,
+										bucketInfo,
+									};
+
+									collectionPackages.push(documentsPackage);
 								}
+							} else {
+								docKindsList.forEach(docKindItem => {
+									let newArrayDocuments = documents.filter(item => {
+										return item[documentKindName] === docKindItem;
+									});
 
-								bucketInfo = {
-									...bucketInfo,
-									dbId: data.database,
-								};
+									let documentsPackage = {
+										dbName: bucketName,
+										collectionName: String(docKindItem),
+										documents: adjustDocuments(newArrayDocuments || []),
+										indexes: [],
+										bucketIndexes: [],
+										views: [],
+										validation: {
+											jsonSchema: getJsonSchema(newArrayDocuments[0]),
+										},
+										id: '_id',
+										docType: documentKindName,
+										bucketInfo,
+									};
 
-								logger.progress({
-									message: 'Collection data has loaded',
-									containerName: data.database,
-									entityName: bucketName,
-								});
-								logger.progress({
-									message: 'Loading documents...',
-									containerName: data.database,
-									entityName: bucketName,
-								});
-
-								getData(collection, recordSamplingSettings, (err, documents) => {
-									if (err) {
-										logger.progress({
-											message: 'Error of loading documents.\n ' + err.message,
-											containerName: data.database,
-											entityName: bucketName,
-										});
-										logger.log('error', err);
-										return collItemCallback(err, null);
-									} else {
-										logger.progress({
-											message: 'Documents have loaded',
-											containerName: data.database,
-											entityName: bucketName,
-										});
-
-										documents = filterDocuments(documents);
-										let documentKindName = data.documentKinds[bucketName].documentKindName || '*';
-										let docKindsList = data.collectionData.collections[bucketName];
-										let collectionPackages = [];
-
-										if (documentKindName !== '*') {
-											if (!docKindsList) {
-												if (includeEmptyCollection) {
-													let documentsPackage = {
-														dbName: bucketName,
-														emptyBucket: true,
-														indexes: [],
-														bucketIndexes: [],
-														views: [],
-														validation: false,
-														bucketInfo,
-													};
-
-													collectionPackages.push(documentsPackage);
-												}
-											} else {
-												docKindsList.forEach(docKindItem => {
-													let newArrayDocuments = documents.filter(item => {
-														return item[documentKindName] === docKindItem;
-													});
-
-													let documentsPackage = {
-														dbName: bucketName,
-														collectionName: String(docKindItem),
-														documents: adjustDocuments(newArrayDocuments || []),
-														indexes: [],
-														bucketIndexes: [],
-														views: [],
-														validation: {
-															jsonSchema: getJsonSchema(newArrayDocuments[0]),
-														},
-														id: '_id',
-														docType: documentKindName,
-														bucketInfo,
-													};
-
-													if (fieldInference.active === 'field') {
-														documentsPackage.documentTemplate =
-															newArrayDocuments[0] || null;
-													}
-													if (
-														documentsPackage.documents.length > 0 ||
-														includeEmptyCollection
-													) {
-														collectionPackages.push(documentsPackage);
-													}
-												});
-											}
-										} else {
-											let documentsPackage = {
-												dbName: bucketName,
-												collectionName: bucketName,
-												documents: adjustDocuments(documents || []),
-												indexes: [],
-												bucketIndexes: [],
-												views: [],
-												validation: {
-													jsonSchema: getJsonSchema(documents[0]),
-												},
-												docType: bucketName,
-												bucketInfo,
-											};
-
-											if (fieldInference.active === 'field') {
-												documentsPackage.documentTemplate = documents[0] || null;
-											}
-											if (documentsPackage.documents.length > 0 || includeEmptyCollection) {
-												collectionPackages.push(documentsPackage);
-											}
-										}
-
-										return collItemCallback(err, collectionPackages);
+									if (fieldInference.active === 'field') {
+										documentsPackage.documentTemplate = newArrayDocuments[0] || null;
+									}
+									if (documentsPackage.documents.length > 0 || includeEmptyCollection) {
+										collectionPackages.push(documentsPackage);
 									}
 								});
-							},
-						);
+							}
+						} else {
+							let documentsPackage = {
+								dbName: bucketName,
+								collectionName: bucketName,
+								documents: adjustDocuments(documents || []),
+								indexes: [],
+								bucketIndexes: [],
+								views: [],
+								validation: {
+									jsonSchema: getJsonSchema(documents[0]),
+								},
+								docType: bucketName,
+								bucketInfo,
+							};
+
+							if (fieldInference.active === 'field') {
+								documentsPackage.documentTemplate = documents[0] || null;
+							}
+							if (documentsPackage.documents.length > 0 || includeEmptyCollection) {
+								collectionPackages.push(documentsPackage);
+							}
+						}
+
+						return collectionPackages;
 					},
 					(err, items) => {
 						if (err) {
@@ -442,7 +421,7 @@ const getValue = doc => {
 		return doc.toString();
 	} else if (doc instanceof Date) {
 		return doc.toISOString();
-	} else if (doc instanceof bson.ObjectID) {
+	} else if (doc instanceof bson.ObjectId) {
 		return `ObjectId("${doc.toString()}")`;
 	} else if (doc instanceof bson.MinKey) {
 		return '';
@@ -490,7 +469,7 @@ function getJsonSchema(doc) {
 		return {
 			type: 'regex',
 		};
-	} else if (doc instanceof bson.ObjectID) {
+	} else if (doc instanceof bson.ObjectId) {
 		return {
 			type: 'objectId',
 		};
@@ -553,18 +532,6 @@ function getJsonSchema(doc) {
 	}
 }
 
-function getBuildInfo(db) {
-	return new Promise((resolve, reject) => {
-		db.admin().buildInfo((err, info) => {
-			if (err) {
-				reject(err);
-			} else {
-				resolve(info);
-			}
-		});
-	});
-}
-
 function getSamplingInfo(recordSamplingSettings, fieldInference) {
 	let samplingInfo = {};
 	let value = recordSamplingSettings[recordSamplingSettings.active].value;
@@ -577,38 +544,21 @@ function getSamplingInfo(recordSamplingSettings, fieldInference) {
 function handleBucket(_, async, connectionInfo, collectionNames, database, dbItemCallback) {
 	async.map(
 		collectionNames,
-		(collectionName, collItemCallback) => {
+		async collectionName => {
 			const collection = database.collection(collectionName);
-			if (!collection) {
-				return collItemCallback(`Failed got collection ${collectionName}`);
+			const documents = filterDocuments(await getData(collection, connectionInfo.recordSamplingSettings));
+			let documentKind = connectionInfo.documentKinds[collectionName].documentKindName || '*';
+			let documentTypes = [];
+
+			if (documentKind !== '*') {
+				documentTypes = documents.map(function (doc) {
+					return doc[documentKind];
+				});
+				documentTypes = documentTypes.filter(item => Boolean(item));
+				documentTypes = _.uniq(documentTypes);
 			}
 
-			getData(collection, connectionInfo.recordSamplingSettings, (err, documents) => {
-				if (err) {
-					return collItemCallback(err);
-				} else {
-					documents = filterDocuments(documents);
-					let documentKind = connectionInfo.documentKinds[collectionName].documentKindName || '*';
-					let documentTypes = [];
-
-					if (documentKind !== '*') {
-						documentTypes = documents.map(function (doc) {
-							return doc[documentKind];
-						});
-						documentTypes = documentTypes.filter(item => Boolean(item));
-						documentTypes = _.uniq(documentTypes);
-					}
-
-					let dataItem = prepareConnectionDataItem(
-						_,
-						documentTypes,
-						collectionName,
-						database,
-						documents.length === 0,
-					);
-					return collItemCallback(err, dataItem);
-				}
-			});
+			return prepareConnectionDataItem(_, documentTypes, collectionName, database, documents.length === 0);
 		},
 		(err, items) => {
 			return dbItemCallback(createError(ERROR_HANDLE_BUCKET, err), items);
@@ -755,46 +705,19 @@ const getSampleDocSize = (count, recordSamplingSettings) => {
 	return Math.min(limit, recordSamplingSettings.maxValue);
 };
 
-function getData(collection, sampleSettings, callback) {
-	collection.countDocuments((err, count) => {
-		const amount = !err && count > 0 ? count : 1000;
-		const size = getSampleDocSize(amount, sampleSettings);
-		const iterations = size > 1000 ? Math.ceil(size / 1000) : 1;
+async function getData(collection, sampleSettings) {
+	const count = await collection.countDocuments().catch(() => 0);
+	const amount = count > 0 ? count : 1000;
+	const size = getSampleDocSize(amount, sampleSettings);
+	const iterations = size > 1000 ? Math.ceil(size / 1000) : 1;
+	let documents = [];
 
-		asyncLoop(
-			iterations,
-			function (i, callback) {
-				const limit = i < iterations - 1 || size % 1000 === 0 ? 1000 : size % 1000;
-
-				collection.find().limit(limit).toArray(callback);
-			},
-			callback,
-		);
-	});
-}
-
-function asyncLoop(iterations, callback, done) {
-	let result = [];
-	let i = 0;
-	let handler = function (err, data) {
-		if (err) {
-			done(err);
-		} else {
-			result = result.concat(data);
-
-			if (++i < iterations) {
-				callback(i, handler);
-			} else {
-				done(err, result);
-			}
-		}
-	};
-
-	try {
-		callback(i, handler);
-	} catch (e) {
-		done(e);
+	for (let i = 0; i < iterations; i++) {
+		const limit = i < iterations - 1 || size % 1000 === 0 ? 1000 : size % 1000;
+		documents = documents.concat(await collection.find().limit(limit).toArray());
 	}
+
+	return documents;
 }
 
 function createError(code, message) {
@@ -809,144 +732,113 @@ function createError(code, message) {
 	return { code, message };
 }
 
-const getShardingKey = (db, collectionName) =>
-	new Promise((resolve, reject) => {
-		db.command(
-			{
-				customAction: 'GetCollection',
-				collection: collectionName,
-			},
-			(err, result) => {
-				if (err) {
-					return reject(err);
-				}
-
-				if (!result.shardKeyDefinition) {
-					return resolve('');
-				}
-
-				const shardingKey = Object.keys(result.shardKeyDefinition)[0] || '';
-
-				return resolve(shardingKey);
-			},
-		);
+const getShardingKey = async (db, collectionName) => {
+	const result = await db.command({
+		customAction: 'GetCollection',
+		collection: collectionName,
 	});
 
-const getAllTypesIndexes = (db, collectionName, shardingKey) =>
-	new Promise((resolve, reject) => {
-		db.command(
-			{
-				listIndexes: collectionName,
-			},
-			(err, result) => {
-				if (err) {
-					return reject(err);
-				}
+	if (!result.shardKeyDefinition) {
+		return '';
+	}
 
-				const allIndexes = result?.cursor?.firstBatch || [];
+	return Object.keys(result.shardKeyDefinition)[0] || '';
+};
 
-				const uniqueKeys = allIndexes
-					.filter(item => {
-						return item.unique;
-					})
-					.map(item => {
-						return {
-							attributePath: Object.keys(item.key).filter(key => key !== shardingKey),
-						};
-					});
-
-				const ttlIndex = allIndexes
-					.filter(item => {
-						return item.expireAfterSeconds !== undefined;
-					})
-					.map(item => {
-						return {
-							expireAfterSeconds: item.expireAfterSeconds,
-							name: item.name,
-							key: Object.keys(item.key)[0],
-						};
-					})[0];
-
-				const indexes = allIndexes
-					.filter(index => {
-						if (index.unique) {
-							return false;
-						}
-
-						if (index.expireAfterSeconds !== undefined) {
-							return false;
-						}
-
-						if (Object.keys(index.key).some(key => key === 'DocumentDBDefaultIndex')) {
-							return false;
-						}
-
-						return true;
-					})
-					.map(index => {
-						const getIndexType = index => {
-							const isCompound = Object.values(index.key).length > 1;
-							const isWildcard = Object.keys(index.key).some(key => key.endsWith('$**'));
-
-							if (isCompound) {
-								return 'Compound';
-							} else if (isWildcard) {
-								return 'Wildcard';
-							} else {
-								return 'Single Field';
-							}
-						};
-						const type = indexType => {
-							if (indexType === -1) {
-								return 'descending';
-							} else if (indexType === '2dsphere') {
-								return '2dsphere';
-							} else {
-								return 'ascending';
-							}
-						};
-
-						return {
-							name: index.name,
-							indexType: getIndexType(index),
-							indexKey: Object.keys(index.key).map(key => ({
-								type: type(index.key[key]),
-								name: key.replace(/\.\$\*\*$/, ''),
-							})),
-						};
-					});
-
-				resolve({ uniqueKeys, ttlIndex, indexes });
-			},
-		);
+const getAllTypesIndexes = async (db, collectionName, shardingKey) => {
+	const result = await db.command({
+		listIndexes: collectionName,
 	});
 
-function getBucketInfo(dbInstance, collectionName, logError, cb) {
-	let bucketInfo = {};
+	const allIndexes = result?.cursor?.firstBatch || [];
 
-	getShardingKey(dbInstance, collectionName)
-		.then(result => {
-			bucketInfo.shardKey = result;
-
-			return getAllTypesIndexes(dbInstance, collectionName, result);
-		}, logError)
-		.then(result => {
-			bucketInfo.uniqueKey = result.uniqueKeys;
-			bucketInfo.indexes = result.indexes;
-
-			bucketInfo = {
-				...bucketInfo,
-				...convertTtlIndex(result.ttlIndex),
+	const uniqueKeys = allIndexes
+		.filter(item => {
+			return item.unique;
+		})
+		.map(item => {
+			return {
+				attributePath: Object.keys(item.key).filter(key => key !== shardingKey),
 			};
-		}, logError)
-		.then(
-			() => {
-				cb(null, bucketInfo);
-			},
-			err => {
-				cb(err, bucketInfo);
-			},
-		);
+		});
+
+	const ttlIndex = allIndexes
+		.filter(item => {
+			return item.expireAfterSeconds !== undefined;
+		})
+		.map(item => {
+			return {
+				expireAfterSeconds: item.expireAfterSeconds,
+				name: item.name,
+				key: Object.keys(item.key)[0],
+			};
+		})[0];
+
+	const indexes = allIndexes
+		.filter(index => {
+			if (index.unique) {
+				return false;
+			}
+
+			if (index.expireAfterSeconds !== undefined) {
+				return false;
+			}
+
+			if (Object.keys(index.key).some(key => key === 'DocumentDBDefaultIndex')) {
+				return false;
+			}
+
+			return true;
+		})
+		.map(index => {
+			const getIndexType = index => {
+				const isCompound = Object.values(index.key).length > 1;
+				const isWildcard = Object.keys(index.key).some(key => key.endsWith('$**'));
+
+				if (isCompound) {
+					return 'Compound';
+				} else if (isWildcard) {
+					return 'Wildcard';
+				} else {
+					return 'Single Field';
+				}
+			};
+			const type = indexType => {
+				if (indexType === -1) {
+					return 'descending';
+				} else if (indexType === '2dsphere') {
+					return '2dsphere';
+				} else {
+					return 'ascending';
+				}
+			};
+
+			return {
+				name: index.name,
+				indexType: getIndexType(index),
+				indexKey: Object.keys(index.key).map(key => ({
+					type: type(index.key[key]),
+					name: key.replace(/\.\$\*\*$/, ''),
+				})),
+			};
+		});
+
+	return { uniqueKeys, ttlIndex, indexes };
+};
+
+async function getBucketInfo(dbInstance, collectionName, logError) {
+	let shardKey;
+
+	try {
+		shardKey = await getShardingKey(dbInstance, collectionName);
+		const { uniqueKeys, ttlIndex, indexes } = await getAllTypesIndexes(dbInstance, collectionName, shardKey);
+
+		return { shardKey, uniqueKey: uniqueKeys, indexes, ...convertTtlIndex(ttlIndex) };
+	} catch (err) {
+		logError(err);
+
+		return shardKey === undefined ? {} : { shardKey };
+	}
 }
 
 function convertTtlIndex(ttlIndex) {
