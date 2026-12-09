@@ -2,7 +2,8 @@ const { describe, it, mock } = require('node:test');
 const assert = require('node:assert');
 const bson = require('bson');
 
-const documents = [{ _id: new bson.ObjectId(), customerId: new bson.ObjectId(), total: 1.5 }];
+const createdAt = new bson.Timestamp({ t: 1, i: 1 });
+const documents = [{ _id: new bson.ObjectId(), customerId: new bson.ObjectId(), total: 1.5, createdAt }];
 const db = {
 	admin: () => ({ buildInfo: async () => ({ version: '4.2.0' }) }),
 	collection: () => ({
@@ -26,7 +27,7 @@ const api = require('../../reverse_engineering/api');
 const logger = { clear() {}, log() {}, progress() {} };
 
 describe('getDbCollectionsData', () => {
-	it('reads the shard key and detects ObjectId fields', async () => {
+	it('reads the shard key and detects ObjectId and Timestamp fields', async () => {
 		const data = {
 			database: 'shop',
 			hiddenKeys: [],
@@ -45,5 +46,7 @@ describe('getDbCollectionsData', () => {
 		assert.strictEqual(modelInfo.version, '4.2.0');
 		assert.strictEqual(collection.bucketInfo.shardKey, 'region');
 		assert.deepStrictEqual(collection.validation.jsonSchema.properties.customerId, { type: 'objectId' });
+		assert.deepStrictEqual(collection.validation.jsonSchema.properties.createdAt, { type: 'timestamp' });
+		assert.strictEqual(collection.documents[0].createdAt, createdAt);
 	});
 });

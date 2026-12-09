@@ -429,6 +429,8 @@ const getValue = doc => {
 		return doc.code;
 	} else if (doc instanceof bson.Decimal128) {
 		return 1.0;
+	} else if (doc instanceof bson.Timestamp) {
+		return doc;
 	} else if (doc instanceof bson.Long) {
 		return 1;
 	} else if (doc instanceof bson.Binary) {
@@ -482,6 +484,10 @@ function getJsonSchema(doc) {
 	} else if (doc instanceof bson.Code) {
 		return {
 			type: 'JavaScript',
+		};
+	} else if (doc instanceof bson.Timestamp) {
+		return {
+			type: 'timestamp',
 		};
 	} else if (doc instanceof bson.Long) {
 		return {
