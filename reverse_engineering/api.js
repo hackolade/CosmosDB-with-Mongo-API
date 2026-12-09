@@ -72,7 +72,7 @@ module.exports = {
 		this.connect(connectionInfo, logger, async (err, connection) => {
 			if (err) {
 				logger.log('error', err);
-				console.log(err);
+				return cb(err);
 			} else {
 				const db = connection.db(connectionInfo.database);
 

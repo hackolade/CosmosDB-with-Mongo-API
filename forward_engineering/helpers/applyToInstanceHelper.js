@@ -53,7 +53,7 @@ const applyToInstanceHelper = {
 				cb(false);
 			},
 			error => {
-				cb(true);
+				cb({ message: error.message, stack: error.stack });
 			},
 		);
 	},

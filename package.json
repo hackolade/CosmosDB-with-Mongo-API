@@ -11,9 +11,9 @@
             "applicationTarget": "COSMOSDB-MONGO",
             "title": "Cosmos DB w/ Mongo API",
             "versions": [
-                "3.2.0",
-                "3.6.0",
-                "4.0.0"
+                "5.0.0",
+                "6.0.0",
+                "7.0.0"
             ]
         },
         "features": {
@@ -74,7 +74,7 @@
     "scripts": {
         "lint": "oxlint . || true",
         "package": "node esbuild.package.js",
-        "postinstall": "patch-package && npx simple-git-hooks",
+        "postinstall": "npx simple-git-hooks",
         "lint:check": "oxlint --type-aware --type-check . || true",
         "format": "prettier --write .",
         "test:unit": "node --experimental-test-module-mocks --test-reporter dot --test-timeout 10000 --test 'test/**/*.spec.js'"
@@ -89,7 +89,6 @@
         "lint-staged": "17.6.0",
         "oxlint": "1.93.0",
         "oxlint-tsgolint": "7.0.2006",
-        "patch-package": "8.0.1",
         "prettier": "3.10.1",
         "simple-git-hooks": "2.14.0"
     },
